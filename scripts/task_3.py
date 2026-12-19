@@ -78,7 +78,7 @@ def analyze_default_rates(df: pd.DataFrame, bucket_cols: list[str]) -> pd.DataFr
             .rename(columns={col: "group"})
             .assign(feature=col)
         )
-        # group смешивает коды бакетов (int) и строковые категории — в строку
+        # group смешивает коды бакетов (int) и строковые категории в строку 
         rates["group"] = rates["group"].astype(str)
         logger.info("Доля дефолта по %s:\n%s", col, rates.to_string(index=False))
         default_rates.append(rates)
@@ -139,7 +139,7 @@ def run() -> None:
         s3.head_object(Bucket=get_bucket(), Key=SOURCE_KEY)
     except ClientError as e:
         raise FileNotFoundError(
-            f"{SOURCE_KEY} не найден в MinIO — сначала выполните task_2"
+            f"{SOURCE_KEY} не найден в MinIO - сначала выполните task_2"
         ) from e
 
     df = load_parquet(SOURCE_KEY)

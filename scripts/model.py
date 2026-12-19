@@ -239,7 +239,7 @@ def save_shap_outputs(
     plt.close()
 
     logger.info(
-        "SHAP %s: топ-5 признаков — %s",
+        "SHAP %s: топ-5 признаков - %s",
         scenario,
         ", ".join(importance.head(5)["feature"].tolist()),
     )
@@ -263,7 +263,7 @@ def run_experiment(
     train_mask = years < test_start_year
     test_mask = years >= test_start_year
     if train_mask.sum() == 0 or test_mask.sum() == 0:
-        raise ValueError("Пустая обучающая или тестовая выборка — проверьте test_start_year")
+        raise ValueError("Пустая обучающая или тестовая выборка - проверьте test_start_year")
 
     y_train = df.loc[train_mask, target_col]
     y_test = df.loc[test_mask, target_col]
@@ -307,7 +307,7 @@ def run_experiment(
             available(df, BASE_CATEGORICAL + STAGE1_CATEGORICAL_EXTRA + ENRICHMENT_CATEGORICAL),
         ))
     else:
-        logger.warning("Колонки обогащения %s отсутствуют — сценарий stage2_enriched пропущен", ENRICHMENT_REQUIRED)
+        logger.warning("Колонки обогащения %s отсутствуют - сценарий stage2_enriched пропущен", ENRICHMENT_REQUIRED)
 
     logger.info("Модель: %s", model_type)
     results = []
@@ -402,7 +402,7 @@ def main() -> None:
         logger.info("Читаем сырые признаки до очистки из %s", args.raw)
         raw_df = load_raw_aligned(args.raw, df)
     else:
-        logger.warning("Сырой файл %s не найден — сценарий raw_before_cleaning пропущен", args.raw)
+        logger.warning("Сырой файл %s не найден - сценарий raw_before_cleaning пропущен", args.raw)
 
     run_experiment(
         df,
