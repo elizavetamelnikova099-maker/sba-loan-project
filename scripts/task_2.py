@@ -28,16 +28,11 @@ def log_dataset(name, df):
 
 
 def fill_missing_indicators(df, us_rates, us_income):
-    """Заполняет пропуски в показателях штата данными по США за тот же период.
-
-    Флаг *_is_estimated равен 1 только там, где подставлено значение по стране.
-    Если для нужного периода нет данных и по США, оставляем пропуск.
-    """
+    """Функция заполняет пропуски в показателях штата данными по США за тот же период"""
     df = df.copy()
     missing_unemployment = df["state_unemployment_pct"].isna()
     missing_income = df["state_pcpi_usd"].isna()
 
-    # Если штат неизвестен или месяц раньше января 1976 года, берём безработицу по США.
     if missing_unemployment.any():
         rates = us_rates.set_index("month")
         months = df.loc[missing_unemployment, "ApprovalDate_dt"].dt.to_period("M") - 2
@@ -60,7 +55,6 @@ def fill_missing_indicators(df, us_rates, us_income):
     ]:
         filled = missing & df[column].notna()
         if flag in df:
-            # При повторном вызове сохраняем отметки о прошлых подстановках.
             filled_before = df[flag].eq(1) & ~missing
             df[flag] = (filled_before | filled).astype("int8")
         else:
@@ -68,8 +62,6 @@ def fill_missing_indicators(df, us_rates, us_income):
         logger.info("%s | пропусков было %d, заполнено по США %d, осталось %d",
                     column, missing.sum(), filled.sum(), df[column].isna().sum())
 
-    # При подстановке сравниваем показатель США с ним же. Флаги помогают
-    # отличить эти 0 п.п. и 1 от реальных совпадений штата со страной.
     df.loc[df["unemployment_is_estimated"].eq(1), "unemployment_vs_us"] = 0.0
     df.loc[df["income_is_estimated"].eq(1), "income_vs_us"] = 1.0
     return df
@@ -77,27 +69,26 @@ def fill_missing_indicators(df, us_rates, us_income):
 
 def run() -> None:
     df = load_parquet("task_1/raw.parquet")
-    log_dataset("SBA — кредиты", df)
+    log_dataset("SBA - кредиты", df)
 
     unemployment = load_unemployment()
-    log_dataset("BLS — безработица по штатам, %", unemployment)
+    log_dataset("BLS - безработица по штатам, %", unemployment)
 
     income = load_income()
-    log_dataset("BEA — доход на душу населения по штатам, USD", income)
+    log_dataset("BEA - доход на душу населения по штатам, USD", income)
 
     fed_rate = load_fed_rate()
-    log_dataset("ФРС — эффективная ставка по федеральным фондам, %", fed_rate)
+    log_dataset("ФРС - эффективная ставка по федеральным фондам, %", fed_rate)
 
     us_rates = load_us_unemployment()
-    log_dataset("BLS — безработица по США, %", us_rates)
+    log_dataset("BLS - безработица по США, %", us_rates)
     us_income = load_income(national=True)
-    log_dataset("BEA — доход на душу населения США, USD", us_income)
+    log_dataset("BEA - доход на душу населения США, USD", us_income)
 
     unemployment = unemployment.dropna(subset=["state_unemployment_pct"])
     income = income.dropna(subset=["state_pcpi_usd"])
 
-    # Считаем годовые изменения до объединения. В кредитах один месяц
-    # встречается много раз, а в статистике штата ему соответствует одна строка.
+    # Годовые изменения до объединения
     unemployment, us_rates = add_unemployment_features(unemployment, us_rates)
     income, us_income = add_income_features(income, us_income)
     fed_rate = add_fed_rate_features(fed_rate)
@@ -106,7 +97,7 @@ def run() -> None:
     df = merge_income(df, income)
     df = merge_fed_rate(df, fed_rate)
 
-    # Считаем совпадения до подстановок, чтобы видеть реальное покрытие по штатам.
+    # Совпадения до подстановок, чтобы видеть реальное покрытие по штатам
     for column in ["state_unemployment_pct", "state_pcpi_usd", "fed_funds_pct"]:
         matches = df[column].notna().sum()
         if not matches:
