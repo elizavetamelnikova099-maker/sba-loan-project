@@ -38,8 +38,9 @@ def delete_by_mask(mask: Any, df: pd.DataFrame) -> pd.DataFrame:
         df = df.loc[~mask].copy()
         logger.info("После удаления осталось строк: %d", len(df))
     else:
-        logger.error(
-            "%d значений вне диапазона слишком много",
+        logger.warning(
+            "%d значений вне диапазона — слишком много для удаления, "
+            "оставляем как есть (обработка в task_3)",
             n_bad
         )
     return df
