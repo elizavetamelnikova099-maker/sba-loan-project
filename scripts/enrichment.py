@@ -1,6 +1,7 @@
 """Исторические показатели для SBA. Загрузка не требует ключей API."""
 
 import logging
+import time
 from io import BytesIO
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -27,17 +28,30 @@ FIPS = {
 }
 
 
-def _read_source(filename, url, refresh):
-    """Читаем локальную копию или скачиваем файл для последующей проверки."""
+def _read_source(filename, url, refresh, attempts=4):
+    """Читаем локальную копию или скачиваем файл для последующей проверки.
+
+    Внешние источники периодически отвечают 403/таймаутом — пробуем ещё
+    с нарастающей паузой, чтобы не падать из-за временной блокировки.
+    """
     path = CACHE / filename
     if path.is_file() and not refresh:
         logger.info("Используем локальную копию %s", path)
         return path
 
     logger.info("Загрузка %s", url)
-    request = Request(url, headers={"User-Agent": "SBA-loan-project/1.0"})
-    with urlopen(request, timeout=90) as response:
-        return BytesIO(response.read())
+    last_error = None
+    for attempt in range(1, attempts + 1):
+        try:
+            request = Request(url, headers={"User-Agent": "SBA-loan-project/1.0"})
+            with urlopen(request, timeout=90) as response:
+                return BytesIO(response.read())
+        except Exception as e:
+            last_error = e
+            logger.warning("Попытка %d/%d: %s: %s", attempt, attempts, type(e).__name__, e)
+            if attempt < attempts:
+                time.sleep(30 * attempt)
+    raise last_error
 
 
 def _cache_download(filename, source):

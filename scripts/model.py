@@ -10,6 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import shap
+from catboost import CatBoostClassifier
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
@@ -25,7 +26,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 logger = logging.getLogger("model")
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_INPUT = PROJECT_ROOT / "data" / "sba_clean_local.parquet"
+DEFAULT_INPUT = PROJECT_ROOT / "data" / "sba_task3_clean.parquet"
 DEFAULT_RAW = PROJECT_ROOT / "data" / "SBAnational.csv"
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "data" / "model_outputs"
 
@@ -116,21 +117,43 @@ def prepare_features(
     return X
 
 
-def build_pipeline(numeric_cols: list[str], categorical_cols: list[str]) -> Pipeline:
-    numeric_pipe = Pipeline([
-        ("imputer", SimpleImputer(strategy="median")),
-        ("scaler", StandardScaler()),
-    ])
-    categorical_pipe = Pipeline([
-        ("onehot", OneHotEncoder(handle_unknown="ignore", min_frequency=20)),
-    ])
-    preprocess = ColumnTransformer([
-        ("num", numeric_pipe, numeric_cols),
-        ("cat", categorical_pipe, categorical_cols),
-    ])
+def build_pipeline(
+    numeric_cols: list[str],
+    categorical_cols: list[str],
+    model_type: str = "catboost",
+    seed: int = 42,
+) -> Pipeline:
+    if model_type == "catboost":
+        # паттерн из конспекта: CatBoost ест категориальные признаки нативно,
+        # one-hot и скейлинг не нужны
+        preprocess = ColumnTransformer([
+            ("num", "passthrough", numeric_cols),
+            ("cat", "passthrough", categorical_cols),
+        ])
+        cat_indices = list(range(len(numeric_cols), len(numeric_cols) + len(categorical_cols)))
+        clf = CatBoostClassifier(
+            iterations=500,
+            eval_metric="AUC",
+            random_seed=seed,
+            verbose=0,
+            cat_features=cat_indices,
+        )
+    else:
+        numeric_pipe = Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+        ])
+        categorical_pipe = Pipeline([
+            ("onehot", OneHotEncoder(handle_unknown="ignore", min_frequency=20)),
+        ])
+        preprocess = ColumnTransformer([
+            ("num", numeric_pipe, numeric_cols),
+            ("cat", categorical_pipe, categorical_cols),
+        ])
+        clf = LogisticRegression(max_iter=1000)
     return Pipeline([
         ("preprocess", preprocess),
-        ("clf", LogisticRegression(max_iter=1000)),
+        ("clf", clf),
     ])
 
 
@@ -192,7 +215,10 @@ def save_shap_outputs(
         X_bg = X_bg.toarray()
         X_explain = X_explain.toarray()
 
-    explainer = shap.LinearExplainer(clf, X_bg)
+    if isinstance(clf, CatBoostClassifier):
+        explainer = shap.TreeExplainer(clf)
+    else:
+        explainer = shap.LinearExplainer(clf, X_bg)
     shap_values = explainer.shap_values(X_explain)
     feature_names = preprocess.get_feature_names_out().tolist()
 
@@ -227,6 +253,7 @@ def run_experiment(
     target_col: str = "target",
     shap_sample: int = 2000,
     seed: int = 42,
+    model_type: str = "catboost",
 ) -> pd.DataFrame:
     output_dir.mkdir(parents=True, exist_ok=True)
     df = df.dropna(subset=[target_col, "approval_year"]).copy()
@@ -282,6 +309,7 @@ def run_experiment(
     else:
         logger.warning("Колонки обогащения %s отсутствуют — сценарий stage2_enriched пропущен", ENRICHMENT_REQUIRED)
 
+    logger.info("Модель: %s", model_type)
     results = []
     roc_curves = {}
     pr_curves = {}
@@ -291,7 +319,7 @@ def run_experiment(
         logger.info("Сценарий %s: числовых %d, категориальных %d", name, len(num_cols), len(cat_cols))
         X_train = prepare_features(source_df.loc[train_mask], num_cols, cat_cols)
         X_test = prepare_features(source_df.loc[test_mask], num_cols, cat_cols)
-        pipeline = build_pipeline(num_cols, cat_cols)
+        pipeline = build_pipeline(num_cols, cat_cols, model_type=model_type, seed=seed)
         pipeline.fit(X_train, y_train)
         proba = pipeline.predict_proba(X_test)[:, 1]
 
@@ -360,6 +388,8 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--test-start-year", type=int, default=2010)
     parser.add_argument("--shap-sample", type=int, default=2000)
+    parser.add_argument("--model", choices=["catboost", "logreg"], default="catboost",
+                        help="Модель из коробки без подбора параметров")
     args = parser.parse_args()
 
     logger.info("Загружаем данные из %s", args.input)
@@ -380,6 +410,7 @@ def main() -> None:
         output_dir=args.output_dir,
         test_start_year=args.test_start_year,
         shap_sample=args.shap_sample,
+        model_type=args.model,
     )
 
 
