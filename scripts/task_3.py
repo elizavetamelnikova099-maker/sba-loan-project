@@ -78,6 +78,8 @@ def analyze_default_rates(df: pd.DataFrame, bucket_cols: list[str]) -> pd.DataFr
             .rename(columns={col: "group"})
             .assign(feature=col)
         )
+        # group смешивает коды бакетов (int) и строковые категории — в строку
+        rates["group"] = rates["group"].astype(str)
         logger.info("Доля дефолта по %s:\n%s", col, rates.to_string(index=False))
         default_rates.append(rates)
     return pd.concat(default_rates, ignore_index=True)
