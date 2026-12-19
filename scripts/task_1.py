@@ -2,6 +2,8 @@ from io import BytesIO
 
 import pandas as pd
 
+import numpy as np
+
 from common import get_bucket, get_logger, get_s3_client
 
 from typing import Any
@@ -54,10 +56,36 @@ def run() -> None:
     )
     start_value_counts = len(df)
     logger.info("Данные загружены: %s rows, %s columns", *df.shape)
+    logger.info("Заполним пропуски там где можно")
+    df = df.fillna(value={'Name': 'Unknown'})
+
+    logger.info("Восстановим штаты по городам и банкам")
+    city_to_state = (
+        df.dropna(subset=['City', 'State'])
+        .groupby('City')['State']
+        .agg(lambda s: s.mode().iloc[0])
+    )
+    mask_city = df['State'].isna() & df['City'].notna()
+    logger.info(f"Строк State подлежит восстановлению:{int(mask_city.sum())}")
+    df.loc[mask_city, 'State'] = df.loc[mask_city, 'City'].map(city_to_state)
+
+    bank_to_state = (
+        df.dropna(subset=['Bank', 'BankState'])
+        .groupby('Bank')['BankState']
+        .agg(lambda s: s.mode().iloc[0])
+    )
+
+    mask_bank = df['BankState'].isna() & df['Bank'].notna()
+    logger.info(f"Строк BankState подлежит восстановлению:{int(mask_bank.sum())}")
+    df.loc[mask_bank, 'BankState'] = df.loc[mask_bank, 'Bank'].map(bank_to_state)
+
     logger.info("Очистим пропуски там где можно")
-    logger.info(f"Пропуски в MIS_Status: {df['MIS_Status'].isnull().sum()}")
-    df = df.dropna(subset=['MIS_Status'])
-    logger.info(f"Пропуски удалены, количество пропуском в MIS_Status: {df['MIS_Status'].isnull().sum()}")
+    logger.info(f"Пропуски в Bank: {df['Bank'].isnull().sum()}")
+    logger.info(f"Пропуски в BankState: {df['BankState'].isnull().sum()}")
+    logger.info(f"Пропуски в City: {df['City'].isnull().sum()}")
+    logger.info(f"Пропуски в State: {df['State'].isnull().sum()}")
+    df = df.dropna(subset=['Bank','City','BankState','City', 'RevLineCr'])
+    logger.info(f"Пропуски удалены")
 
     logger.info("Приведем столбцы к коректному виду")
 
@@ -119,11 +147,22 @@ def run() -> None:
         .str.strip()
         .pipe(pd.to_numeric, errors='raise')
     )
-    logger.info("Столбцы обновлены, количество столбцов: %s columns", *df.shape)
+    logger.info("Столбцы обновлены: %s rows, %s columns", *df.shape)
+
+    logger.info("Добавим доп признаки")
+    df["is_default"] = (df["MIS_Status"] == "CHGOFF").astype("int8")
+    logger.info("Добавлен доп признак is_default")
+    df["is_charged_off"] = (df["MIS_Status"] == "CHGOFF").astype("int8")
+    logger.info("Добавлен доп признак is_charged_off")
+    df["is_paid_off"] = (df["MIS_Status"] == "P I F").astype("int8")
+    logger.info("Добавлен доп признак is_paid_off")
+    df["is_active"] = ((df["MIS_Status"] != "P I F") & (df["MIS_Status"] != "CHGOFF")).astype("int8")
+    logger.info("Добавлен доп признак is_active")
+
     logger.info("Очистим ненужные столбцы")
 
-    df = df.drop(columns=['DisbursementGross', 'ApprovalDate', 'DisbursementDate', 'BalanceGross', 'ChgOffPrinGr','GrAppv', 'SBA_Appv'])
-    logger.info("Столбцы очищены, количество столбцов: %s columns", *df.shape)
+    df = df.drop(columns=['DisbursementGross', 'ApprovalDate', 'DisbursementDate', 'BalanceGross', 'ChgOffPrinGr','GrAppv', 'SBA_Appv', 'MIS_Status'])
+    logger.info("Столбцы очищены: %s rows, %s columns", *df.shape)
 
     logger.info("Уберем некорректные значения там где можно")
     bad_approvalDate_mask = (df['ApprovalDate_dt'] > max_date) | (df['ApprovalDate_dt'] < min_date)
@@ -137,10 +176,6 @@ def run() -> None:
     bad_DisbursementDate_mask = (df['DisbursementDate_dt'] > max_date) | (df['DisbursementDate_dt'] < min_date)
     logger.info("Колонка DisbursementDate_dt")
     df = delete_by_mask(bad_DisbursementDate_mask, df)
-
-    bad_DisbursementGross_mask = (df['DisbursementGross_num'] < 0)
-    logger.info("Колонка DisbursementGross_num")
-    df = delete_by_mask(bad_DisbursementGross_mask, df)
 
     bad_BalanceGross_mask = (df['BalanceGross_num'] < 0)
     logger.info("Колонка BalanceGross_num")
@@ -166,13 +201,17 @@ def run() -> None:
     logger.info("Колонка RetainedJob")
     df = delete_by_mask(bad_RetainedJob_mask, df)
 
-    bad_NewExist_mask = (df['NewExist'] > 2) | (df['NewExist'] < 1)
+    bad_NewExist_mask = (df['NewExist'] != 2) & (df['NewExist'] != 1)
     logger.info("Колонка NewExist")
     df = delete_by_mask(bad_NewExist_mask, df)
 
-    bad_UrbanRural_mask = (df['UrbanRural'] < 0) | (df['UrbanRural'] > 2)
-    logger.info("Колонка UrbanRural")
-    df = delete_by_mask(bad_UrbanRural_mask, df)
+    bad_Term_mask = (df['Term'] <= 0) | (df['Term'] > 360)
+    logger.info("Колонка Term")
+    df = delete_by_mask(bad_Term_mask, df)
+
+    bad_NoEmp_mask = df['NoEmp'] == 9999
+    logger.info("Колонка NoEmp")
+    df = delete_by_mask(bad_NoEmp_mask, df)
 
     bad_UrbanRural_mask = (df['UrbanRural'] < 0) | (df['UrbanRural'] > 2)
     logger.info("Колонка UrbanRural")
@@ -186,7 +225,6 @@ def run() -> None:
     logger.info("Колонка LowDoc")
     df = delete_by_mask(bad_LowDoc_mask, df)
 
-
     logger.info(f"Данные почищены:\nБыло значений:{start_value_counts}\n Стало:{len(df)}\n Удалено: {(start_value_counts-len(df))/start_value_counts*100}%")
 
     for source_col, bucket_col in [
@@ -199,10 +237,7 @@ def run() -> None:
         df[bucket_col] = pd.qcut(df[source_col], q=5, labels=False, duplicates="drop").astype("int8")
         logger.info("Бакеты %s (квантили %s): %s", bucket_col, quantiles, df[bucket_col].value_counts().sort_index().to_dict())
 
-    df["is_default"] = (df["MIS_Status"] == "CHGOFF").astype("int8")
-    df["is_charged_off"] = (df["MIS_Status"] == "CHGOFF").astype("int8")
-    df["is_paid_off"] = (df["MIS_Status"] == "P I F").astype("int8")
-    df["is_active"] = ((df["MIS_Status"] != "P I F") & (df["MIS_Status"] != "CHGOFF")).astype("int8")
+
     logger.info(
         "Доля дефолта: %.4f, доля погашенных: %.4f",
         df["is_default"].mean(),
@@ -211,6 +246,23 @@ def run() -> None:
 
     logger.info("Пропуски по колонкам:\n%s", df.isnull().sum().to_string())
 
+    trends_year = (
+        df.groupby("ApprovalFY_num")["is_default"]
+        .agg(["mean", "count"]).reset_index()
+    )
+    trends_sector = (
+        df.groupby("NAICS")["is_default"]
+        .agg(["mean", "count"]).reset_index()
+    )
+    logger.info("Дефолт тренд по годам:\n%s", trends_year.to_string())
+    logger.info("Дефолт тренд по секторам:\n%s", trends_sector.to_string())
+
+    corr = df.corr(numeric_only=True)
+    logger.info("Корреляция с is_default:\n%s",
+                corr["is_default"].drop("is_default").sort_values(ascending=False).to_string())
+    mask = np.abs(corr) < 0.5
+    strong = corr.mask(np.triu(np.ones_like(corr, dtype=bool)) | mask).stack()
+    logger.info("Сильные пары:\n%s", strong.sort_values(key=abs, ascending=False).to_string())
     save_parquet(df, "task_1/raw.parquet")
     logger.info("Saved task_1/raw.parquet to MinIO")
 
