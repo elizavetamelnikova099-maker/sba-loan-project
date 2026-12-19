@@ -76,13 +76,24 @@ STAGE1_CATEGORICAL_EXTRA = [
     "BankState",
 ]
 
-ENRICHMENT_COLUMNS = [
+ENRICHMENT_NUMERIC = [
     "state_unemployment_pct",
     "state_pcpi_usd",
     "fed_funds_pct",
     "unemployment_is_estimated",
     "income_is_estimated",
+    "unemployment_change_12m",
+    "fed_rate_change_12m",
+    "income_growth_pct",
+    "unemployment_vs_us",
+    "income_vs_us",
 ]
+ENRICHMENT_CATEGORICAL = [
+    "unemployment_bucket",
+    "income_bucket",
+    "fed_rate_bucket",
+]
+ENRICHMENT_COLUMNS = ENRICHMENT_NUMERIC + ENRICHMENT_CATEGORICAL
 ENRICHMENT_REQUIRED = [
     "state_unemployment_pct",
     "state_pcpi_usd",
@@ -265,8 +276,8 @@ def run_experiment(
         scenarios.append((
             "stage2_enriched",
             df,
-            available(df, BASE_NUMERIC + STAGE1_NUMERIC_EXTRA + available(df, ENRICHMENT_COLUMNS)),
-            available(df, BASE_CATEGORICAL + STAGE1_CATEGORICAL_EXTRA),
+            available(df, BASE_NUMERIC + STAGE1_NUMERIC_EXTRA + ENRICHMENT_NUMERIC),
+            available(df, BASE_CATEGORICAL + STAGE1_CATEGORICAL_EXTRA + ENRICHMENT_CATEGORICAL),
         ))
     else:
         logger.warning("Колонки обогащения %s отсутствуют — сценарий stage2_enriched пропущен", ENRICHMENT_REQUIRED)
